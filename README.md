@@ -4,6 +4,8 @@
 AI は AlphaZero 方式で、人間の棋譜も解析済みの正解データも使わず、自己対局だけで学習したニューラルネットワークです。
 計算はすべて遊ぶ人のブラウザの中で行い、サーバー側の計算は要りません。
 
+**遊ぶ: https://blue18black.github.io/connect4-Web/**
+
 学習・評価は [connect4](https://github.com/blue18black/connect4) リポジトリで行っています。
 
 ## 遊び方
@@ -79,5 +81,7 @@ PYTHONIOENCODING=utf-8 ../connect4/.venv/Scripts/python tools/match.py --levels 
 ```
 
 ## 公開
+
+https://blue18black.github.io/connect4-Web/
 
 GitHub Pages で `main` ブランチの一番上（root）を配信します。`main` にプッシュすると反映されます。
