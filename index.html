@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect 4 — AI と対戦</title>
+<meta name="description" content="自己対局だけで学習した AI と Connect 4（四目並べ）で対戦できます。強さは5段階。">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#e9edf3">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f141c">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%232457b8'/><circle cx='10' cy='21' r='6' fill='%23d8342c'/><circle cx='22' cy='21' r='6' fill='%23f2b705'/><circle cx='22' cy='9' r='6' fill='%23d8342c'/></svg>">
+<style>
+  :root {
+    --bg: #e9edf3; --panel: #f7f9fb; --ink: #141b26; --muted: #586274; --rule: #cbd3de;
+    --frame: #2457b8; --frame-lo: #1b448f; --hole: #dde3ec; --label: #c9d6f0;
+    --red: #d8342c; --red-hi: #f26a61; --yellow: #f2b705; --yellow-hi: #ffdd6b;
+    --shade: #dfe5ee; --line: #2457b8; --dot: #e2532f; --focus: #f08c00; --btn: #ffffff; --error: #c62f27;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f141c; --panel: #19202b; --ink: #e6ebf2; --muted: #95a1b3; --rule: #2c3646;
+      --frame: #1d4596; --frame-lo: #15336f; --hole: #0b1018; --label: #8fa6d6;
+      --shade: #141b25; --line: #6f9bf0; --btn: #222b38; --error: #ff7a70;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  main {
+    --board: min(94vw, calc((100vh - 48px) * 7 / 6.7), 720px);
+    max-width: 1140px; margin: 0 auto; padding: 24px;
+    display: grid; grid-template-columns: var(--board) minmax(280px, 340px); gap: 28px; justify-content: center; align-items: start;
+  }
+  h1, h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  /* ---- 盤（列ごとのボタン。中のマスは下から積む） */
+  .frame { width: var(--board); padding: 2.6% 2.6% 0; background: var(--frame); border-radius: 14px; box-shadow: 0 14px 34px rgb(0 0 0 / .22); }
+  #board { display: grid; grid-template-columns: repeat(7, 1fr); }
+  .col { display: flex; flex-direction: column-reverse; padding: 0; border: 0; border-radius: 10px; background: none; cursor: default; position: relative; }
+  .col:focus-visible { outline-offset: -2px; z-index: 3; }
+  .col.legal { cursor: pointer; }
+  .col.legal:hover { background: rgb(255 255 255 / .08); }
+  .slot { position: relative; aspect-ratio: 1; }
+  .slot::before { content: ""; position: absolute; inset: 9%; border-radius: 50%; background: var(--hole); box-shadow: inset 0 3px 6px rgb(0 0 0 / .35); }
+  .disc { position: absolute; inset: 9%; border-radius: 50%; z-index: 1; pointer-events: none; }
+  .disc.first { background: radial-gradient(circle at 36% 30%, var(--red-hi), var(--red) 60%); box-shadow: inset 0 -3px 0 rgb(0 0 0 / .18); }
+  .disc.second { background: radial-gradient(circle at 36% 30%, var(--yellow-hi), var(--yellow) 60%); box-shadow: inset 0 -3px 0 rgb(0 0 0 / .14); }
+  /* 落ちる動き: --fall は落ちる段数 */
+  .disc.drop { animation: drop calc(140ms + var(--fall) * 45ms) cubic-bezier(.55, 0, 1, .45); }
+  @keyframes drop { from { transform: translateY(calc(var(--fall) * -122%)); } }
+  .disc.last::after { content: ""; position: absolute; inset: 39%; border-radius: 50%; background: rgb(255 255 255 / .85); box-shadow: 0 0 0 2px rgb(0 0 0 / .25); }
+  .disc.win { box-shadow: 0 0 0 4px #fff, 0 0 14px 4px rgb(255 255 255 / .55); z-index: 2; }
+  .over .disc:not(.win) { opacity: .55; }
+  /* 打てる列の上に乗せたとき、石が入る穴に薄く表示する */
+  .col.legal:hover .slot.next::after, .col.legal:focus-visible .slot.next::after {
+    content: ""; position: absolute; inset: 9%; border-radius: 50%; opacity: .45; background: var(--ghost);
+  }
+  .hint { position: absolute; inset: 14%; display: grid; place-items: center; border-radius: 50%; z-index: 2; pointer-events: none;
+    font-size: calc(var(--board) * .03); font-weight: 600; color: #fff; background: rgb(0 0 0 / .35); }
+  .hint.best { background: var(--focus); color: #241a02; }
+  .labels { display: grid; grid-template-columns: repeat(7, 1fr); color: var(--label); font-size: max(11px, calc(var(--board) * .022)); text-align: center; padding: .4em 0 .55em; }
+
+  /* ---- 情報欄 */
+  aside { display: grid; gap: 14px; }
+  section { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; }
+  .player { display: grid; grid-template-columns: 30px 1fr; align-items: center; gap: 10px; padding: 6px 8px; margin: 0 -8px; border-radius: 8px; border: 2px solid transparent; }
+  .player.turn { border-color: var(--frame); }
+  .chip { width: 26px; height: 26px; border-radius: 50%; box-shadow: inset 0 -2px 0 rgb(0 0 0 / .18); }
+  .chip.first { background: var(--red); }
+  .chip.second { background: var(--yellow); }
+  #status { margin: 10px 0 0; font-weight: 600; min-height: 1.6em; }
+  #status.error { color: var(--error); }
+  #note { margin: 0 0 4px; color: var(--muted); font-size: 14px; min-height: 1.6em; }
+  .bar { height: 4px; margin: 0 0 10px; border-radius: 2px; overflow: hidden; }
+  .bar.on { background: var(--rule); }
+  #progress { display: block; height: 100%; background: var(--frame); transform: scaleX(0); transform-origin: left; }
+  .row { display: flex; gap: 8px; }
+  .row button, #start { flex: 1; min-height: 44px; padding: 6px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--btn); cursor: pointer; }
+  .row button:hover:enabled { border-color: var(--frame); }
+  button:disabled { opacity: .45; cursor: default; }
+  .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .head label { font-size: 14px; color: var(--muted); display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  #eval-text { margin: 4px 0 6px; font-size: 15px; min-height: 1.6em; }
+  #graph { display: block; width: 100%; height: auto; }
+  #graph .half { fill: var(--shade); } #graph .mid { stroke: var(--muted); stroke-dasharray: 3 3; opacity: .6; }
+  #graph .line { fill: none; stroke: var(--line); stroke-width: 2.5; stroke-linejoin: round; } #graph .dot { fill: var(--dot); }
+  #graph text { fill: var(--muted); font-size: 11px; }
+  fieldset { border: 0; margin: 10px 0 0; padding: 0; min-width: 0; }
+  legend { font-size: 14px; color: var(--muted); padding: 0; margin-bottom: 4px; }
+  .seg { display: flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: var(--btn); }
+  .seg label { flex: 1; position: relative; text-align: center; padding: 8px 2px; cursor: pointer; font-size: 15px; white-space: nowrap; }
+  .seg label + label { border-left: 1px solid var(--rule); }
+  .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .seg label:has(:checked) { background: var(--frame); color: #fff; }
+  .seg label:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: -3px; }
+  #level-note { margin: 4px 0 10px; font-size: 14px; color: var(--muted); min-height: 1.6em; }
+  #start { width: 100%; background: var(--frame); border-color: var(--frame); color: #fff; font-weight: 600; }
+  #start:hover { filter: brightness(1.1); }
+  #kifu { margin: 6px 0 0; font-size: 14px; color: var(--muted); max-height: 5.2em; overflow-y: auto; overflow-wrap: anywhere; min-height: 1.6em; }
+  .link { border: 0; background: none; padding: 4px; color: inherit; text-decoration: underline; text-underline-offset: 3px; font-size: 14px; cursor: pointer; }
+  .about { font-size: 13px; color: var(--muted); margin: 0; }
+  .about a { color: inherit; }
+
+  @media (max-width: 860px) {
+    main { --board: min(calc(100vw - 24px), 640px); grid-template-columns: var(--board); padding: 12px; gap: 14px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .disc.drop { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="frame" id="frame">
+    <div id="board" role="group" aria-label="Connect 4 の盤（7 列）"></div>
+    <div class="labels" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span></div>
+  </div>
+  <aside>
+    <section aria-label="対局の状況">
+      <div class="player" id="p-first"><span class="chip first"></span><span>先手・赤（<span id="who-first"></span>）</span></div>
+      <div class="player" id="p-second"><span class="chip second"></span><span>後手・黄（<span id="who-second"></span>）</span></div>
+      <p id="status" role="status">準備しています…</p>
+      <p id="note"></p>
+      <div class="bar" aria-hidden="true"><i id="progress"></i></div>
+      <div class="row">
+        <button type="button" id="undo" disabled>待った</button>
+        <button type="button" id="hint" disabled>ヒント</button>
+      </div>
+    </section>
+
+    <section aria-label="形勢">
+      <div class="head"><h2>形勢</h2><label><input type="checkbox" id="show-eval" checked>表示する</label></div>
+      <div id="eval-body">
+        <p id="eval-text">—</p>
+        <svg id="graph" viewBox="0 0 300 84" role="img" aria-label="先手の勝率の推移"></svg>
+      </div>
+    </section>
+
+    <section aria-label="新しい対局">
+      <h2>新しい対局</h2>
+      <fieldset><legend>あなたの番</legend>
+        <div class="seg">
+          <label><input type="radio" name="side" value="first" checked>先手（赤）</label>
+          <label><input type="radio" name="side" value="second">後手（黄）</label>
+        </div>
+      </fieldset>
+      <fieldset><legend>AI の強さ</legend><div class="seg" id="levels"></div></fieldset>
+      <p id="level-note"></p>
+      <button type="button" id="start">この設定で始める</button>
+    </section>
+
+    <section aria-label="棋譜">
+      <div class="head"><h2>棋譜</h2><button type="button" class="link" id="copy">コピー</button></div>
+      <p id="kifu">まだ手がありません</p>
+    </section>
+
+    <p class="about">列をクリックすると、その列に石を落とします（キーボードは ← → で選んで Enter、または数字の 1〜7）。縦・横・斜めに 4 つ並べた方の勝ちです。AI は人間の棋譜を使わず、自己対局だけで学習しました。</p>
+  </aside>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
